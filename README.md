@@ -1,0 +1,65 @@
+# RuntimeLab v0.1 - Codex Implementation kit
+
+Build a Java 21 G1 memory lab in two milestones. By phase 03 you can run a standalone experiment and inspect a real JFR recording. Phases 04–10 turn that experiment into a local browser application. This kit contains specifications and prompts. Each phase produces the code and commands used by the next one.
+
+## Phase 00 build and smoke test
+
+| Component | Pinned version |
+|---|---|
+| [Eclipse Temurin JDK](https://github.com/adoptium/temurin21-binaries/releases/tag/jdk-21.0.13.1%2B2) | `21.0.13.1+2` (runtime build `21.0.13.1+2-LTS`) |
+| [Apache Maven](https://maven.apache.org/docs/3.9.16/release-notes.html) | `3.9.16` |
+| [Apache Maven Wrapper](https://maven.apache.org/tools/wrapper/) | `3.3.4`, script-only |
+| [Spring Boot dependency BOM](https://spring.io/blog/2026/11/20/spring-boot-4-1-3-available-now/) | `4.1.3` |
+
+Boot 4.1.3 supports Java 17 through 27 and Maven 3.6.3 or later. Its BOM manages Jackson Databind 3.1.8 for phase 01 and the JUnit Jupiter 6.0.3 and AssertJ 3.27.7 libraries used by the smoke test. An imported BOM supplies versions for declared dependencies. It adds no Spring runtime libraries. [Boot system requirements](https://docs.spring.io/spring-boot/4.1/system-requirements.html) · [Managed versions](https://docs.spring.io/spring-boot/4.1/appendix/dependency-versions/coordinates.html)
+
+Install the full Temurin JDK for your platform and set `JAVA_HOME` to its installation directory. The Maven toolchain checks for the pinned Temurin build, and the compiler targets Java 21 with `--release 21`. With the pinned JDK in `JAVA_HOME`, Maven uses it directly without a separate toolchains file. The wrapper downloads and verifies Maven on the first run. A fresh build needs access to Maven Central. On POSIX, the first wrapper run needs `unzip` and either `sha256sum` or `shasum`. On Windows Command Prompt, use `mvnw.cmd` and `"%JAVA_HOME%\bin\java.exe"` in place of the POSIX commands.
+
+```sh
+export JAVA_HOME=/path/to/jdk-21.0.13.1+2
+"$JAVA_HOME/bin/java" -version
+./mvnw --version
+./mvnw verify
+"$JAVA_HOME/bin/java" -Xms64m -Xmx256m -XX:+UseG1GC \
+  -jar backend/worker/target/runtimelab-worker-0.1.0-SNAPSHOT.jar
+```
+
+The worker prints `RuntimeLab worker started.` to stderr, leaves stdout empty and exits with status 0. Maven Enforcer bans Spring dependencies in the worker's dependency tree, including transitive dependencies through the protocol module. The smoke test launches the packaged JAR from a path containing spaces, observes the G1 startup message on stderr, and checks the exit status and empty stdout.
+
+The root POM aggregates both modules and supplies their shared build and dependency management. The reactor builds the protocol before the worker because the worker declares this dependency.
+
+```text
+backend/worker ──depends on──▶ backend/protocol
+```
+
+The protocol JAR is an empty scaffold in this phase. The worker's executable JAR contains its main class and uses only the JDK at launch. Protocol messages begin in phase 01, worker telemetry in phase 02 and experiments in phase 03.
+
+## Build guide
+
+1. Open the **RuntimeLab** project folder in your IDE. It starts with a working copy of the kit. Keep the sibling **RuntimeLab v0.1 - Codex Implementation kit** as your reference. If starting elsewhere, copy `AGENTS.md`, `README.md`, `docs/` and `prompts/` into the new project root.
+2. Start a Codex session in the project folder. Send the first prompt below. Phase 00 sets up the Maven wrapper and records the chosen Java 21 build. The standalone milestone needs a full JDK for the `jfr` tool. Node enters in phase 06 and Docker in phase 09.
+3. After each phase, read its report, review the changed files, and repeat its verification commands. Resolve failures or record a genuine environment blocker before proceeding. Use the same instruction with the next numbered filename from `prompts/`. Each prompt ends at its own acceptance criteria.
+
+```text
+Read AGENTS.md and prompts/00-foundation.md. Implement phase 00 only. Run its checks and report the results.
+```
+
+| Phases | Deliverable | What to try |
+|---|---|---|
+| 00–03 | Maven foundation, typed protocol, worker telemetry, workload and standalone lesson | Follow the phase 03 README commands. Predict the Allocation/Retention difference, find the retaining line, release the references and check a recording with the JDK jfr tool. This is a complete stopping point for studying the heap. |
+| 04–07 | Spring MVC supervisor, SSE, React lab and six lessons | Repeat the same experiment in the browser. Compare Allocation with Allocation pressure while keeping payload size and duration fixed. |
+| 08–10 | Reliability checks, one Compose service and release review | Follow the clean-checkout demo. Verify the browser and worker recover after a worker reset and that shutdown cleans up the child. |
+
+## Where decisions live
+
+- [Product](docs/PRODUCT.md) defines the learning goals, preset defaults and acceptance criteria.
+- [Architecture](docs/ARCHITECTURE.md) and [ADRs](docs/adr/) explain the processes, memory limits, telemetry and packaging.
+- [Contract](docs/CONTRACT.md) defines worker messages, HTTP operations, event fields and units.
+- [Quality](docs/QUALITY.md) defines the tests and manual exercises. [Phase prompts](prompts/) specify when to implement them.
+- [Repository instructions](AGENTS.md) apply in every phase. Record actual observations and explain any deviation from the specifications.
+
+## Technical references
+
+- [Spring Boot requirements](https://docs.spring.io/spring-boot/system-requirements.html) and [JSON support](https://docs.spring.io/spring-boot/reference/features/json.html)
+- [MemoryMXBean](https://docs.oracle.com/en/java/javase/21/docs/api/java.management/java/lang/management/MemoryMXBean.html), [RecordingStream](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingStream.html) and [ProcessBuilder](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ProcessBuilder.html)
+- [Java 21 jfr command](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jfr.html) and [OpenJDK 21 GC event metadata](https://github.com/openjdk/jdk21u/blob/master/src/hotspot/share/jfr/metadata/metadata.xml)
