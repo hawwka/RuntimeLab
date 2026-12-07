@@ -11,7 +11,7 @@ Build a Java 21 G1 memory lab in two milestones. By phase 03 you can run a stand
 | [Apache Maven Wrapper](https://maven.apache.org/tools/wrapper/) | `3.3.4`, script-only |
 | [Spring Boot dependency BOM](https://spring.io/blog/2026/11/20/spring-boot-4-1-3-available-now/) | `4.1.3` |
 
-Boot 4.1.3 supports Java 17 through 27 and Maven 3.6.3 or later. Its BOM manages Jackson Databind 3.1.8 for phase 01 and the JUnit Jupiter 6.0.3 and AssertJ 3.27.7 libraries used by the smoke test. An imported BOM supplies versions for declared dependencies. It adds no Spring runtime libraries. [Boot system requirements](https://docs.spring.io/spring-boot/4.1/system-requirements.html) · [Managed versions](https://docs.spring.io/spring-boot/4.1/appendix/dependency-versions/coordinates.html)
+Boot 4.1.3 supports Java 17 through 27 and Maven 3.6.3 or later. Its BOM manages Jackson Databind 3.1.8 for the protocol and the JUnit Jupiter 6.0.3 and AssertJ 3.27.7 test libraries. An imported BOM supplies versions for declared dependencies. It adds no Spring runtime libraries. [Boot system requirements](https://docs.spring.io/spring-boot/4.1/system-requirements.html) · [Managed versions](https://docs.spring.io/spring-boot/4.1/appendix/dependency-versions/coordinates.html)
 
 Install the full Temurin JDK for your platform and set `JAVA_HOME` to its installation directory. The Maven toolchain checks for the pinned Temurin build, and the compiler targets Java 21 with `--release 21`. With the pinned JDK in `JAVA_HOME`, Maven uses it directly without a separate toolchains file. The wrapper downloads and verifies Maven on the first run. A fresh build needs access to Maven Central. On POSIX, the first wrapper run needs `unzip` and either `sha256sum` or `shasum`. On Windows Command Prompt, use `mvnw.cmd` and `"%JAVA_HOME%\bin\java.exe"` in place of the POSIX commands.
 
@@ -24,7 +24,7 @@ export JAVA_HOME=/path/to/jdk-21.0.13.1+2
   -jar backend/worker/target/runtimelab-worker-0.1.0-SNAPSHOT.jar
 ```
 
-The worker prints `RuntimeLab worker started.` to stderr, leaves stdout empty and exits with status 0. Maven Enforcer bans Spring dependencies in the worker's dependency tree, including transitive dependencies through the protocol module. The smoke test launches the packaged JAR from a path containing spaces, observes the G1 startup message on stderr, and checks the exit status and empty stdout.
+The worker prints `RuntimeLab worker started.` to stderr, leaves stdout empty and exits with status 0. Maven Enforcer bans direct and transitive Spring dependencies in both modules. The smoke test launches the packaged JAR from a path containing spaces, observes the G1 startup message on stderr, and checks the exit status and empty stdout.
 
 The root POM aggregates both modules and supplies their shared build and dependency management. The reactor builds the protocol before the worker because the worker declares this dependency.
 
@@ -32,7 +32,7 @@ The root POM aggregates both modules and supplies their shared build and depende
 backend/worker ──depends on──▶ backend/protocol
 ```
 
-The protocol JAR is an empty scaffold in this phase. The worker's executable JAR contains its main class and uses only the JDK at launch. Protocol messages begin in phase 01, worker telemetry in phase 02 and experiments in phase 03.
+Phase 01 adds immutable messages, the Jackson codec and bounded NDJSON framing to the protocol JAR. Run the protocol tests with `./mvnw -pl backend/protocol -am test`. The current worker executable still uses only the JDK at launch. Phase 02 connects the codec to the worker's stdin and stdout and adds telemetry. Phase 03 adds experiments. [Child IPC contract and examples](docs/CONTRACT.md#child-ipc)
 
 ## Build guide
 
