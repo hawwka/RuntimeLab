@@ -2,7 +2,7 @@
 
 Build a Java 21 G1 memory lab in two milestones. By phase 03 you can run a standalone experiment and inspect a real JFR recording. Phases 04–10 turn that experiment into a local browser application. This kit contains specifications and prompts. Each phase produces the code and commands used by the next one.
 
-## Phase 00 build and smoke test
+## Build and run the standalone worker
 
 | Component | Pinned version |
 |---|---|
@@ -10,6 +10,7 @@ Build a Java 21 G1 memory lab in two milestones. By phase 03 you can run a stand
 | [Apache Maven](https://maven.apache.org/docs/3.9.16/release-notes.html) | `3.9.16` |
 | [Apache Maven Wrapper](https://maven.apache.org/tools/wrapper/) | `3.3.4`, script-only |
 | [Spring Boot dependency BOM](https://spring.io/blog/2026/11/20/spring-boot-4-1-3-available-now/) | `4.1.3` |
+| [Apache Maven Shade Plugin](https://maven.apache.org/plugins/maven-shade-plugin/plugin-info.html) | `3.6.2`, standalone JAR packaging |
 
 Boot 4.1.3 supports Java 17 through 27 and Maven 3.6.3 or later. Its BOM manages Jackson Databind 3.1.8 for the protocol and the JUnit Jupiter 6.0.3 and AssertJ 3.27.7 test libraries. An imported BOM supplies versions for declared dependencies. It adds no Spring runtime libraries. [Boot system requirements](https://docs.spring.io/spring-boot/4.1/system-requirements.html) · [Managed versions](https://docs.spring.io/spring-boot/4.1/appendix/dependency-versions/coordinates.html)
 
@@ -20,13 +21,32 @@ export JAVA_HOME=/path/to/jdk-21.0.13.1+2
 "$JAVA_HOME/bin/java" -version
 ./mvnw --version
 ./mvnw verify
-"$JAVA_HOME/bin/java" -Xms64m -Xmx256m -XX:+UseG1GC \
-  -jar backend/worker/target/runtimelab-worker-0.1.0-SNAPSHOT.jar
+"$JAVA_HOME/bin/java" -cp backend/worker/target/runtimelab-worker.jar examples/StandaloneLab.java
 ```
 
-The worker prints `RuntimeLab worker started.` to stderr, leaves stdout empty and exits with status 0. Maven Enforcer bans direct and transitive Spring dependencies in both modules. The smoke test launches the packaged JAR from a path containing spaces, observes the G1 startup message on stderr, and checks the exit status and empty stdout.
+The fixed-input exercise runs all six presets in one child JVM and prints a path to its bounded JFR recording. Use the [standalone memory lesson](docs/lessons/standalone-memory.md) to compare the results, find the retaining source line, and inspect the recording.
 
-The JFR smoke test applies bounded pressure in the test JVM. When its raw listener observes a collection, the test requires a live publication with the same GC ID and pause sum, and checks the cycle against a covering recording. If the raw listener sees no collection during the bounded wait, the test reports that outcome.
+To drive the worker directly over NDJSON, start it with a worker epoch.
+
+```sh
+epoch=aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa
+"$JAVA_HOME/bin/java" -Xms64m -Xmx256m -XX:+UseG1GC \
+  -jar backend/worker/target/runtimelab-worker.jar "$epoch"
+```
+
+Use a fresh epoch UUID for each separately tracked worker. Keep stdin open to observe the `ready` handshake, roughly one `sample` and idle `state` per second, and `gcEvent` updates when JFR delivers GC events. Standard output contains UTF-8 NDJSON. Startup and failure diagnostics go to stderr. End stdin to stop the worker (Ctrl+D in a POSIX terminal at an empty input line). The following v1 shutdown frame works with the example epoch. The worker flushes its correlated ack before exiting successfully.
+
+```json
+{"version":1,"type":"shutdown","workerEpoch":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","messageId":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb5","timestamp":"2026-01-01T00:00:00Z","payload":{}}
+```
+
+The real-child tests cover startup, sampling, workload commands, shutdown, EOF and protocol failures. The JFR smoke test applies bounded pressure in the test JVM. When its raw listener observes a collection, the test requires a live publication with the same GC ID and pause sum, and checks the cycle against a covering recording. If the raw listener sees no collection during the bounded wait, the test reports that outcome. You can inspect the event schemas with the JDK.
+
+```sh
+"$JAVA_HOME/bin/jfr" metadata --events 'jdk.GarbageCollection,jdk.GCPhasePause,jdk.GCHeapSummary'
+```
+
+The worker's standalone JAR bundles its runtime dependencies. Maven Enforcer bans direct and transitive Spring dependencies in both modules.
 
 The root POM aggregates both modules and supplies their shared build and dependency management. The reactor builds the protocol before the worker because the worker declares this dependency.
 
@@ -34,7 +54,7 @@ The root POM aggregates both modules and supplies their shared build and depende
 backend/worker ──depends on──▶ backend/protocol
 ```
 
-Phase 01 adds immutable messages, the Jackson codec and bounded NDJSON framing to the protocol JAR. Run the protocol tests with `./mvnw -pl backend/protocol -am test`. The current worker executable still uses only the JDK at launch. Phase 02 connects the codec to the worker's stdin and stdout and adds telemetry. Phase 03 adds experiments. [Child IPC contract and examples](docs/CONTRACT.md#child-ipc)
+The protocol JAR provides the shared preset defaults, immutable messages, Jackson codec and bounded NDJSON framing. Run its tests with `./mvnw -pl backend/protocol -am test`. [Child IPC contract and examples](docs/CONTRACT.md#child-ipc)
 
 ## Build guide
 

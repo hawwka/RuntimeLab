@@ -32,6 +32,13 @@ The decoder checks the envelope, version and type, then binds `payload` to an ex
 - `sample` uses integer bytes and milliseconds. JVM metric fields carry null when unavailable and zero when observed as zero. `pools` is optional and may be null or a list of named usage records. `gcEvent` durations can be fractional milliseconds. A partial event may carry null metrics and be updated with the same `gcId` within the worker epoch. Its envelope timestamp is the best available occurrence time, using the collection start once known. See the pause mapping below.
 - `notice` identifies an application action or unavailable telemetry with a code and a display message. A `GC_REQUESTED` notice records a request. Observed collections arrive as `gcEvent`.
 
+### Experiment commands
+
+- `start` accepts a fresh run UUID when the worker has no active run, retained payload or GC request in progress. A concurrent start is rejected with `INVALID_STATE`. Retained data yields `RETENTION_NOT_CLEARED`. Reusing the current run's ID yields `STALE_RUN_ID`. Callers generate a new UUID for every run.
+- `stop` rejects a nonmatching run ID with `STALE_RUN_ID` and a matching but inactive or already stopping run with `INVALID_STATE`. A successful stop emits `STOPPED` with `STOP_REQUESTED` and acknowledges the command after allocation has stopped. Retained references remain reachable.
+- `release` and `requestGc` reject active runs with `INVALID_STATE`. Release is idempotent and emits a state and release notice. Automatic expiry emits a state and its own notice. Both preserve cumulative allocation. GC requests are throttled to one invocation per five seconds and produce a notice when invoked.
+- Duration and retention limits emit `COMPLETED` with `DURATION_ELAPSED`, `RETENTION_BYTE_LIMIT`, or `RETENTION_OBJECT_LIMIT`. The periodic sample payload counters come from the same engine snapshot as its accompanying state. Heap readings are separate JVM observations.
+
 ### Wire examples
 
 Each line illustrates a v1 message. The values are fixtures for explaining the format.
