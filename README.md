@@ -26,6 +26,8 @@ export JAVA_HOME=/path/to/jdk-21.0.13.1+2
 
 The worker prints `RuntimeLab worker started.` to stderr, leaves stdout empty and exits with status 0. Maven Enforcer bans direct and transitive Spring dependencies in both modules. The smoke test launches the packaged JAR from a path containing spaces, observes the G1 startup message on stderr, and checks the exit status and empty stdout.
 
+The JFR smoke test applies bounded pressure in the test JVM. When its raw listener observes a collection, the test requires a live publication with the same GC ID and pause sum, and checks the cycle against a covering recording. If the raw listener sees no collection during the bounded wait, the test reports that outcome.
+
 The root POM aggregates both modules and supplies their shared build and dependency management. The reactor builds the protocol before the worker because the worker declares this dependency.
 
 ```text
