@@ -38,6 +38,22 @@
       </plugin>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-compiler-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>default-testCompile</id>
+            <configuration>
+              <!-- Compile the standalone driver alongside tests, outside the worker JAR. -->
+              <compileSourceRoots>
+                <compileSourceRoot>${project.build.testSourceDirectory}</compileSourceRoot>
+                <compileSourceRoot>${project.basedir}/../../examples</compileSourceRoot>
+              </compileSourceRoots>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-jar-plugin</artifactId>
         <configuration>
           <!-- Recreate the thin input when the previous build left the shaded JAR at this path. -->

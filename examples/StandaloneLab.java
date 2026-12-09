@@ -1,9 +1,11 @@
 import java.io.BufferedInputStream;
 import java.io.IOException;
+import java.io.PrintStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.LinkedHashSet;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -21,6 +23,7 @@ class StandaloneLab {
     private static final Duration REPLY_TIMEOUT = Duration.ofSeconds(10);
     private final UUID epoch = UUID.randomUUID();
     private final ArrayBlockingQueue<Optional<WorkerMessage>> events = new ArrayBlockingQueue<>(64);
+    private final GcSummaryPrinter gcSummaries = new GcSummaryPrinter(System.out);
     private final Process worker;
     private volatile IOException readerFailure;
 
@@ -157,9 +160,8 @@ class StandaloneLab {
             if (!epoch.equals(message.workerEpoch()) || !(message.payload() instanceof WorkerEvent event)) {
                 throw new IOException("Unexpected worker envelope");
             }
-            if (event instanceof WorkerEvent.GcEvent gc && gc.cycleDurationMs() != null) {
-                System.out.printf("JFR gcId=%d occurrence=%s cause=%s cycleMs=%s pauseSumMs=%s%n", gc.gcId(),
-                        message.timestamp(), gc.cause(), gc.cycleDurationMs(), gc.pauseDurationMs());
+            if (event instanceof WorkerEvent.GcEvent gc) {
+                gcSummaries.print(message.timestamp(), gc);
             }
             if (predicate.test(event)) {
                 return message;
@@ -187,5 +189,26 @@ class StandaloneLab {
                 label, sample.uptimeMs(), sample.heap().usedBytes(), sample.heap().committedBytes(),
                 sample.heap().maxBytes(), sample.allocatedPayloadBytesThisRun(), sample.retainedPayloadBytes(),
                 sample.retainedObjectCount());
+    }
+
+    static final class GcSummaryPrinter {
+        private static final int RECENT_GC_ID_LIMIT = 128;
+        private final PrintStream out;
+        private final LinkedHashSet<Long> printedGcIds = new LinkedHashSet<>();
+
+        GcSummaryPrinter(PrintStream out) {
+            this.out = out;
+        }
+
+        void print(Instant occurredAt, WorkerEvent.GcEvent gc) {
+            if (gc.cycleDurationMs() == null || !printedGcIds.add(gc.gcId())) {
+                return;
+            }
+            if (printedGcIds.size() > RECENT_GC_ID_LIMIT) {
+                printedGcIds.removeFirst();
+            }
+            out.printf("JFR gcId=%d occurrence=%s cause=%s cycleMs=%s pauseSumMs=%s%n", gc.gcId(),
+                    occurredAt, gc.cause(), gc.cycleDurationMs(), gc.pauseDurationMs());
+        }
     }
 }
