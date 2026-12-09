@@ -428,14 +428,19 @@ components:
                   items:
                     type: object
                     required: [event, data]
-                    properties:
-                      event: { enum: [gc, state, notice, worker] }
-                      data:
-                        anyOf:
-                          - $ref: '#/components/schemas/GcEvent'
-                          - $ref: '#/components/schemas/StateEvent'
-                          - $ref: '#/components/schemas/NoticeEvent'
-                          - $ref: '#/components/schemas/WorkerEvent'
+                    oneOf:
+                      - properties:
+                          event: { const: gc }
+                          data: { $ref: '#/components/schemas/GcEvent' }
+                      - properties:
+                          event: { const: state }
+                          data: { $ref: '#/components/schemas/StateEvent' }
+                      - properties:
+                          event: { const: notice }
+                          data: { $ref: '#/components/schemas/NoticeEvent' }
+                      - properties:
+                          event: { const: worker }
+                          data: { $ref: '#/components/schemas/WorkerEvent' }
     SampleEvent:
       allOf:
         - $ref: '#/components/schemas/EventEnvelope'

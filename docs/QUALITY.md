@@ -12,6 +12,8 @@ Use Maven wrapper, npm lockfile, Java 21 toolchain and reproducible dependency v
 
 Run `./mvnw verify` from the root for the phase 04 tests. The reactor builds the worker JAR before the API integration tests. The Spring tests use HTTP on a random loopback port and run the packaged worker from a path with spaces. The test transport can hold an actual worker frame to exercise deadlines and delayed delivery. The tests check liveness independently and verify the child exits on context shutdown.
 
+Run `python3 tests/test_openapi.py` from the root with PyYAML and jsonschema installed to check allowed and mismatched SSE snapshot timeline pairs against the OpenAPI contract.
+
 ## Manual demo checklist
 Phase 03: follow the documented standalone exercise from a clean checkout. Observe Idle, predict the Allocation/Retention difference, compare real counters and heap samples, locate the retaining source line, release references, then separately request GC. Inspect one real recording with JDK 21 `jfr print` and compare the worker events by gcId, recording any missing events. Record the worker JDK build, collector and heap flags. A learner should be able to explain reachability, the immediate counter change on release, and the evidence for any observed collection.
 
