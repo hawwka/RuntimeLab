@@ -11,6 +11,7 @@
   <modules>
     <module>backend/protocol</module>
     <module>backend/worker</module>
+    <module>backend/api</module>
   </modules>
 
   <properties>

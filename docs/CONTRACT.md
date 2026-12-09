@@ -1,19 +1,28 @@
 # API and worker protocol contract v1
 
-JSON camelCase, UTC ISO-8601 timestamps, integer bytes, milliseconds for durations (decimal allowed for JFR), MiB/s input converted with 2^20. IDs UUID strings. Unknown metrics null, not zero. Spring ProblemDetail application/problem+json for errors. Check in an OpenAPI document for REST and SSE event shapes in phase 04. No exposed paths or stack traces in HTTP errors.
+JSON camelCase, UTC ISO-8601 timestamps, integer bytes, milliseconds for durations (decimal allowed for JFR), MiB/s input converted with 2^20. IDs UUID strings. Unknown metrics null, not zero. Spring ProblemDetail application/problem+json for errors. No exposed paths or stack traces in HTTP errors. [OpenAPI](openapi.yaml)
 
 ## REST (all under /api/v1)
 | Method/path | Meaning | Success |
 |---|---|---|
+| GET /health | Control application liveness (`{"status":"UP"}`) | 200 |
 | GET /lab | Current authoritative state, config limits, latest sample and worker info | 200 |
-| GET /events | SSE snapshot then incremental events | 200 |
+| GET /events | SSE snapshot then incremental events (phase 05) | 200 |
 | POST /experiments | Start one run with config below | 202 |
 | POST /experiments/{runId}/stop | Request cooperative stop | 202 |
 | POST /memory/release | Clear retained references while not running | 202 |
 | POST /gc/request | Ask worker to invoke System.gc while not running | 202 |
 | POST /worker/reset | Replace worker, discard prior epoch | 202 |
 
-Start body: `{"payloadBytes":1024,"allocationRateMiBps":4,"durationSeconds":15,"retain":true}`. Server owns bounds from architecture. Mutations return `commandId`, `acceptedAt`, and `runId` where applicable (null otherwise); 202 means command accepted by worker, not completed, except reset accepted by supervisor. Validation 400; wrong run/state/pending mutation 409; unavailable worker 503; ack deadline 504 (outcome unknown); too many SSE clients/GC throttled 429. Stale run ID rejected. On timeout fetch /lab and reconcile; never assume command failed or retry automatically. Worker is authoritative. GET /lab returns status, worker identity, limits, current run (nullable), latest sample (nullable), state sequence and epoch; status/identity available during failure. Reset may be requested during a run with explicit UI confirmation. Mutation requests must be JSON (empty object for bodyless actions if needed for content-type enforcement), require same-origin trusted browser policy; no permissive CORS. Local-only is not an authentication scheme.
+Start body: `{"payloadBytes":1024,"allocationRateMiBps":4,"durationSeconds":15,"retain":true}`. The worker is authoritative for state-dependent validation. All mutations require `Content-Type: application/json` and a JSON object up to 1,024 bytes. Send `{}` when the action takes no fields. The browser must use the same local origin, including the port. The development proxy preserves the original loopback Host. CLI callers may omit Origin. Local binding and browser origin checks do not provide authentication.
+
+Mutations return `commandId`, `acceptedAt` and `runId`. Start and stop return the relevant run ID. Other actions return null. HTTP 202 confirms the worker's acknowledgement, or the supervisor's acceptance of a reset. Observe `GET /lab` for the resulting state. Invalid requests return 400, an untrusted browser origin returns 403 and an unsupported request content type returns 415. A stale run ID, conflicting state or pending mutation returns 409. An unavailable worker returns 503. GC throttling and the future SSE subscriber cap return 429.
+
+The acknowledgement deadline returns 504 with code `ACK_TIMEOUT`, the command ID and the run ID when applicable. Fetch `/lab` and match `lastTimedOutCommandResult.commandId` to the ID from the 504. The result records the worker's `status` (`ACCEPTED` or `REJECTED`) and `reason` (null when accepted). For GC, the result records the worker's decision about that specific request. Collection observations come from JVM telemetry.
+
+An unknown command occupies the mutation slot until its matching acknowledgement arrives, plus the following authoritative state for an accepted start or release. Periodic state remains visible. The snapshot keeps one late result per epoch. The field starts at null, stores the latest acknowledgement for a timed-out command and clears when a new epoch begins. If the worker exits or is reset before acknowledging the command, its outcome remains unknown to the client even after the pending slot clears. The API never replays mutations. Reset may be requested during a run with explicit UI confirmation.
+
+`GET /lab` returns the worker status, identity when known, failure reason when applicable, experiment limits, current run, latest sample, state sequence and worker epoch. It also exposes `pendingCommandId`, `commandOutcomeUnknown` and `lastTimedOutCommandResult`. The current run is null before the first run in an epoch. The sample is null until first observed and then includes occurrence and receipt timestamps with the real sample payload. The state sequence advances on lifecycle and worker state updates across resets. After failure, any identity, run and sample fields describe the last observations from that epoch. A replacement clears them when its new epoch starts.
 
 ## Child IPC
 One UTF-8 JSON object per line, no stdout logs. Envelope `{version:1,type,workerEpoch,messageId,timestamp,payload}`; correlation IDs included in ack payload. API passes epoch via trusted startup argument. API → worker: start, stop, release, requestGc, shutdown. Worker → API: ready, ack (accepted/rejected + stable reason + commandId), state, sample, gcEvent, notice. Command ack is separate from completed state. Every state transition and retention auto-clear emits authoritative state, ready contains initial state and worker identity including the full JDK build, vendor, collector and heap flags. Include periodic state with telemetry or explicit full-state refresh to reconcile timeouts. Enforce version, type, message size and required fields; invalid line fails epoch, no unsafe polymorphic deserialization. Worker messages include timestamp, API assigns SSE sequence upon ingestion. Worker process start/shutdown never depends on browser.

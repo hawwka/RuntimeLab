@@ -10,6 +10,8 @@ Use Maven wrapper, npm lockfile, Java 21 toolchain and reproducible dependency v
 - REST status codes and validation, single mutation race, SSE initial snapshot/increment order, reconnection, slow subscriber eviction and caps, stale epoch ignored.
 - UI control state, errors, null handling, reconnect, epoch changes, timeline correlation, accessibility basics, source snippet consistency. No fabricated metrics in production path. Fixtures allowed only in tests or clearly labelled dev stories not wired into runtime.
 
+Run `./mvnw verify` from the root for the phase 04 tests. The reactor builds the worker JAR before the API integration tests. The Spring tests use HTTP on a random loopback port and run the packaged worker from a path with spaces. The test transport can hold an actual worker frame to exercise deadlines and delayed delivery. The tests check liveness independently and verify the child exits on context shutdown.
+
 ## Manual demo checklist
 Phase 03: follow the documented standalone exercise from a clean checkout. Observe Idle, predict the Allocation/Retention difference, compare real counters and heap samples, locate the retaining source line, release references, then separately request GC. Inspect one real recording with JDK 21 `jfr print` and compare the worker events by gcId, recording any missing events. Record the worker JDK build, collector and heap flags. A learner should be able to explain reachability, the immediate counter change on release, and the evidence for any observed collection.
 

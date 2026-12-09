@@ -1,0 +1,463 @@
+openapi: 3.1.0
+info:
+  title: RuntimeLab control API
+  version: 1.0.0
+  description: Local single-user JVM memory laboratory. Phase 04 serves REST. The SSE route describes the phase 05 contract.
+servers:
+  - url: http://127.0.0.1:8080/api/v1
+paths:
+  /health:
+    get:
+      operationId: getHealth
+      summary: Check whether the control application is serving requests
+      responses:
+        '200':
+          description: The API is live, regardless of worker status.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { const: UP }
+  /lab:
+    get:
+      operationId: getLab
+      summary: Read the latest authoritative state and available worker observations
+      responses:
+        '200':
+          description: Current API view. During worker failure, identity, run and sample fields are the last observations for the epoch.
+          headers:
+            Cache-Control:
+              schema: { const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Lab' }
+  /experiments:
+    post:
+      operationId: startExperiment
+      summary: Start a run with a server-assigned UUID
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ExperimentConfig' }
+      responses:
+        '202': { $ref: '#/components/responses/Accepted' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/ForbiddenOrigin' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '415': { $ref: '#/components/responses/UnsupportedMedia' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+        '504': { $ref: '#/components/responses/AckTimeout' }
+  /experiments/{runId}/stop:
+    post:
+      operationId: stopExperiment
+      summary: Cooperatively stop the active run while preserving retained references
+      parameters:
+        - name: runId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody: { $ref: '#/components/requestBodies/EmptyObject' }
+      responses:
+        '202': { $ref: '#/components/responses/Accepted' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/ForbiddenOrigin' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '415': { $ref: '#/components/responses/UnsupportedMedia' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+        '504': { $ref: '#/components/responses/AckTimeout' }
+  /memory/release:
+    post:
+      operationId: releaseMemory
+      summary: Clear retained references while idle or after a run
+      requestBody: { $ref: '#/components/requestBodies/EmptyObject' }
+      responses:
+        '202': { $ref: '#/components/responses/Accepted' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/ForbiddenOrigin' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '415': { $ref: '#/components/responses/UnsupportedMedia' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+        '504': { $ref: '#/components/responses/AckTimeout' }
+  /gc/request:
+    post:
+      operationId: requestGc
+      summary: Ask the worker to invoke System.gc while a run is inactive
+      description: Collection is asynchronous and depends on the JVM.
+      requestBody: { $ref: '#/components/requestBodies/EmptyObject' }
+      responses:
+        '202': { $ref: '#/components/responses/Accepted' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/ForbiddenOrigin' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '415': { $ref: '#/components/responses/UnsupportedMedia' }
+        '429':
+          description: Worker GC cooldown is active or a prior request is in progress. Code GC_THROTTLED.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+        '504': { $ref: '#/components/responses/AckTimeout' }
+  /worker/reset:
+    post:
+      operationId: resetWorker
+      summary: Replace the child and discard its epoch after shutdown
+      requestBody: { $ref: '#/components/requestBodies/EmptyObject' }
+      responses:
+        '202':
+          description: Accepted by the supervisor. Poll the lab status for the replacement's ready or failed state.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CommandReceipt' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/ForbiddenOrigin' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '415': { $ref: '#/components/responses/UnsupportedMedia' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /events:
+    get:
+      operationId: streamEvents
+      summary: Stream the current snapshot and ordered telemetry (phase 05)
+      description: A reconnect receives a fresh snapshot. A comment heartbeat may be sent every 15 seconds. Worker health is reported through worker events.
+      responses:
+        '200':
+          description: Server-sent events. Each named data field is an encoded JSON envelope.
+          content:
+            text/event-stream:
+              schema: { type: string }
+              x-sse-events:
+                snapshot: { $ref: '#/components/schemas/SnapshotEvent' }
+                sample: { $ref: '#/components/schemas/SampleEvent' }
+                gc: { $ref: '#/components/schemas/GcEvent' }
+                state: { $ref: '#/components/schemas/StateEvent' }
+                notice: { $ref: '#/components/schemas/NoticeEvent' }
+                worker: { $ref: '#/components/schemas/WorkerEvent' }
+        '429':
+          description: All four subscriber slots are occupied.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+components:
+  requestBodies:
+    EmptyObject:
+      required: true
+      content:
+        application/json:
+          schema: { type: object, maxProperties: 0 }
+  responses:
+    Accepted:
+      description: The worker acknowledged the command. Observe the lab state for resulting changes.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/CommandReceipt' }
+    BadRequest:
+      description: Invalid JSON, body larger than 1024 bytes, invalid parameters or malformed run UUID.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    ForbiddenOrigin:
+      description: Mutation requires a trusted local same-origin request.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Conflict:
+      description: A mutation is pending, the command conflicts with the worker state or the run ID is stale.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    UnsupportedMedia:
+      description: Mutations require the application/json content type.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Unavailable:
+      description: The worker or supervisor is unavailable. Code WORKER_UNAVAILABLE.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    AckTimeout:
+      description: No correlated acknowledgement within three seconds. Match the command ID against lastTimedOutCommandResult in /lab.
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - required: [code, commandId]
+                properties:
+                  code: { const: ACK_TIMEOUT }
+  schemas:
+    ExperimentConfig:
+      type: object
+      additionalProperties: false
+      required: [payloadBytes, allocationRateMiBps, durationSeconds, retain]
+      properties:
+        payloadBytes: { type: integer, minimum: 256, maximum: 65536 }
+        allocationRateMiBps: { type: integer, minimum: 1, maximum: 16 }
+        durationSeconds: { type: integer, minimum: 1, maximum: 30 }
+        retain: { type: boolean }
+    CommandReceipt:
+      type: object
+      required: [commandId, acceptedAt, runId]
+      properties:
+        commandId: { type: string, format: uuid }
+        acceptedAt: { type: string, format: date-time }
+        runId: { type: [string, 'null'], format: uuid }
+    Problem:
+      type: object
+      required: [title, status, detail]
+      properties:
+        type: { type: string, format: uri-reference, default: 'about:blank' }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        instance: { type: string, format: uri-reference }
+        code: { type: string, description: Stable code for worker command failures. }
+        commandId: { type: string, format: uuid }
+        runId: { type: string, format: uuid }
+    Lab:
+      type: object
+      required: [workerStatus, workerEpoch, workerIdentity, failureReason, limits, currentRun, latestSample,
+        stateSequence, pendingCommandId, commandOutcomeUnknown, lastTimedOutCommandResult]
+      properties:
+        workerStatus: { $ref: '#/components/schemas/WorkerStatus' }
+        workerEpoch: { type: string, format: uuid }
+        workerIdentity:
+          anyOf:
+            - $ref: '#/components/schemas/WorkerIdentity'
+            - type: 'null'
+        failureReason: { $ref: '#/components/schemas/FailureReason' }
+        limits: { $ref: '#/components/schemas/Limits' }
+        currentRun:
+          anyOf:
+            - $ref: '#/components/schemas/CurrentRun'
+            - type: 'null'
+        latestSample:
+          anyOf:
+            - $ref: '#/components/schemas/SampleReading'
+            - type: 'null'
+        stateSequence: { type: integer, minimum: 0, description: API-wide lifecycle and authoritative state revision. }
+        pendingCommandId: { type: [string, 'null'], format: uuid }
+        commandOutcomeUnknown: { type: boolean, description: A timed-out mutation is awaiting reconciliation. }
+        lastTimedOutCommandResult:
+          description: The latest acknowledgement for a timed-out command in this worker epoch. Null until one arrives.
+          anyOf:
+            - $ref: '#/components/schemas/TimedOutCommandResult'
+            - type: 'null'
+    TimedOutCommandResult:
+      type: object
+      required: [commandId, status, reason]
+      properties:
+        commandId: { type: string, format: uuid }
+        status: { type: string, enum: [ACCEPTED, REJECTED] }
+        reason:
+          type: [string, 'null']
+          enum: [INVALID_STATE, STALE_RUN_ID, RETENTION_NOT_CLEARED, GC_THROTTLED, UNSUPPORTED_COMMAND, null]
+      if:
+        properties:
+          status: { const: ACCEPTED }
+      then:
+        properties:
+          reason: { type: 'null' }
+      else:
+        properties:
+          reason: { type: string }
+    WorkerStatus:
+      type: string
+      enum: [STARTING, READY, FAILED, STOPPING]
+    WorkerIdentity:
+      type: object
+      required: [javaRuntimeVersion, javaVendor, vmName, collectorNames, heapFlags]
+      properties:
+        javaRuntimeVersion: { type: string }
+        javaVendor: { type: string }
+        vmName: { type: string }
+        collectorNames: { type: array, items: { type: string } }
+        heapFlags: { type: array, items: { type: string } }
+    FailureReason:
+      type: [string, 'null']
+      enum: [LAUNCH_FAILED, READY_TIMEOUT, WORKER_EXITED, INVALID_PROTOCOL, IPC_FAILURE, TERMINATION_FAILED, null]
+    Bounds:
+      type: object
+      required: [min, max]
+      properties:
+        min: { type: integer }
+        max: { type: integer }
+    Limits:
+      type: object
+      required: [payloadBytes, allocationRateMiBps, durationSeconds, maxRetainedPayloadBytes, maxRetainedObjects]
+      properties:
+        payloadBytes: { $ref: '#/components/schemas/Bounds' }
+        allocationRateMiBps: { $ref: '#/components/schemas/Bounds' }
+        durationSeconds: { $ref: '#/components/schemas/Bounds' }
+        maxRetainedPayloadBytes: { type: integer, const: 67108864 }
+        maxRetainedObjects: { type: integer, const: 65536 }
+    PayloadCounters:
+      type: object
+      required: [allocatedPayloadBytesThisRun, retainedPayloadBytes, retainedObjectCount]
+      properties:
+        allocatedPayloadBytesThisRun: { type: integer, minimum: 0 }
+        retainedPayloadBytes: { type: integer, minimum: 0, maximum: 67108864 }
+        retainedObjectCount: { type: integer, minimum: 0, maximum: 65536 }
+    RunState:
+      type: object
+      allOf:
+        - $ref: '#/components/schemas/PayloadCounters'
+      required: [runId, runStatus, config, stopReason, retentionExpiresAt]
+      properties:
+        runId: { type: [string, 'null'], format: uuid }
+        runStatus: { type: string, enum: [IDLE, RUNNING, COMPLETED, STOPPED, FAILED] }
+        config:
+          anyOf:
+            - $ref: '#/components/schemas/ExperimentConfig'
+            - type: 'null'
+        stopReason:
+          type: [string, 'null']
+          enum: [DURATION_ELAPSED, STOP_REQUESTED, RETENTION_BYTE_LIMIT, RETENTION_OBJECT_LIMIT, ALLOCATION_FAILED, null]
+        retentionExpiresAt: { type: [string, 'null'], format: date-time }
+    CurrentRun:
+      allOf:
+        - $ref: '#/components/schemas/RunState'
+        - properties:
+            runId: { type: string, format: uuid }
+            runStatus: { enum: [RUNNING, COMPLETED, STOPPED, FAILED] }
+            config: { $ref: '#/components/schemas/ExperimentConfig' }
+    State:
+      allOf:
+        - $ref: '#/components/schemas/RunState'
+        - required: [workerStatus]
+          properties:
+            workerStatus: { $ref: '#/components/schemas/WorkerStatus' }
+    SampleReading:
+      type: object
+      required: [occurredAt, receivedAt, payload]
+      properties:
+        occurredAt: { type: string, format: date-time }
+        receivedAt: { type: string, format: date-time }
+        payload: { $ref: '#/components/schemas/Sample' }
+    MemoryUsage:
+      type: object
+      required: [usedBytes, committedBytes, maxBytes]
+      properties:
+        usedBytes: { type: [integer, 'null'], minimum: 0 }
+        committedBytes: { type: [integer, 'null'], minimum: 0 }
+        maxBytes: { type: [integer, 'null'], minimum: 0 }
+    Sample:
+      type: object
+      allOf:
+        - $ref: '#/components/schemas/PayloadCounters'
+      required: [heap, nonHeap, uptimeMs, collectors]
+      properties:
+        heap: { $ref: '#/components/schemas/MemoryUsage' }
+        nonHeap: { $ref: '#/components/schemas/MemoryUsage' }
+        uptimeMs: { type: [integer, 'null'], minimum: 0 }
+        collectors:
+          type: array
+          items:
+            type: object
+            required: [name, collectionCount, collectionTimeMs]
+            properties:
+              name: { type: string }
+              collectionCount: { type: [integer, 'null'], minimum: 0 }
+              collectionTimeMs: { type: [integer, 'null'], minimum: 0 }
+        pools:
+          type: [array, 'null']
+          items:
+            type: object
+            required: [name, usage]
+            properties:
+              name: { type: string }
+              usage: { $ref: '#/components/schemas/MemoryUsage' }
+    Gc:
+      type: object
+      required: [gcId, name, cause, cycleDurationMs, pauseDurationMs, beforeHeapBytes, afterHeapBytes]
+      properties:
+        gcId: { type: integer, minimum: 0 }
+        name: { type: [string, 'null'] }
+        cause: { type: [string, 'null'] }
+        cycleDurationMs: { type: [number, 'null'], minimum: 0 }
+        pauseDurationMs:
+          type: [number, 'null']
+          minimum: 0
+          description: Collector-reported jdk.GarbageCollection.sumOfPauses in milliseconds.
+        beforeHeapBytes: { type: [integer, 'null'], minimum: 0 }
+        afterHeapBytes: { type: [integer, 'null'], minimum: 0 }
+    Notice:
+      type: object
+      required: [code, message, runId]
+      properties:
+        code: { type: string, enum: [GC_REQUESTED, RETENTION_RELEASED, RETENTION_AUTO_CLEARED, TELEMETRY_UNAVAILABLE] }
+        message: { type: string }
+        runId: { type: [string, 'null'], format: uuid }
+    Worker:
+      type: object
+      required: [workerStatus, workerIdentity, failureReason]
+      properties:
+        workerStatus: { $ref: '#/components/schemas/WorkerStatus' }
+        workerIdentity:
+          anyOf:
+            - $ref: '#/components/schemas/WorkerIdentity'
+            - type: 'null'
+        failureReason: { $ref: '#/components/schemas/FailureReason' }
+    EventEnvelope:
+      type: object
+      required: [workerEpoch, sequence, occurredAt, receivedAt, payload]
+      properties:
+        workerEpoch: { type: string, format: uuid }
+        sequence: { type: integer, minimum: 0 }
+        occurredAt: { type: string, format: date-time }
+        receivedAt: { type: string, format: date-time }
+    SnapshotEvent:
+      allOf:
+        - $ref: '#/components/schemas/EventEnvelope'
+        - properties:
+            payload:
+              type: object
+              required: [watermark, lab, samples, timeline]
+              properties:
+                watermark: { type: integer, minimum: 0 }
+                lab: { $ref: '#/components/schemas/Lab' }
+                samples:
+                  type: array
+                  maxItems: 300
+                  items: { $ref: '#/components/schemas/SampleEvent' }
+                timeline:
+                  type: array
+                  maxItems: 200
+                  items:
+                    type: object
+                    required: [event, data]
+                    properties:
+                      event: { enum: [gc, state, notice, worker] }
+                      data:
+                        anyOf:
+                          - $ref: '#/components/schemas/GcEvent'
+                          - $ref: '#/components/schemas/StateEvent'
+                          - $ref: '#/components/schemas/NoticeEvent'
+                          - $ref: '#/components/schemas/WorkerEvent'
+    SampleEvent:
+      allOf:
+        - $ref: '#/components/schemas/EventEnvelope'
+        - properties:
+            payload: { $ref: '#/components/schemas/Sample' }
+    GcEvent:
+      allOf:
+        - $ref: '#/components/schemas/EventEnvelope'
+        - properties:
+            payload: { $ref: '#/components/schemas/Gc' }
+    StateEvent:
+      allOf:
+        - $ref: '#/components/schemas/EventEnvelope'
+        - properties:
+            payload: { $ref: '#/components/schemas/State' }
+    NoticeEvent:
+      allOf:
+        - $ref: '#/components/schemas/EventEnvelope'
+        - properties:
+            payload: { $ref: '#/components/schemas/Notice' }
+    WorkerEvent:
+      allOf:
+        - $ref: '#/components/schemas/EventEnvelope'
+        - properties:
+            payload: { $ref: '#/components/schemas/Worker' }

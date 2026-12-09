@@ -12,7 +12,7 @@ Build a Java 21 G1 memory lab in two milestones. By phase 03 you can run a stand
 | [Spring Boot dependency BOM](https://spring.io/blog/2026/11/20/spring-boot-4-1-3-available-now/) | `4.1.3` |
 | [Apache Maven Shade Plugin](https://maven.apache.org/plugins/maven-shade-plugin/plugin-info.html) | `3.6.2`, standalone JAR packaging |
 
-Boot 4.1.3 supports Java 17 through 27 and Maven 3.6.3 or later. Its BOM manages Jackson Databind 3.1.8 for the protocol and the JUnit Jupiter 6.0.3 and AssertJ 3.27.7 test libraries. An imported BOM supplies versions for declared dependencies. It adds no Spring runtime libraries. [Boot system requirements](https://docs.spring.io/spring-boot/4.1/system-requirements.html) · [Managed versions](https://docs.spring.io/spring-boot/4.1/appendix/dependency-versions/coordinates.html)
+Boot 4.1.3 supports Java 17 through 27 and Maven 3.6.3 or later. The API uses the BOM's Spring MVC starter and embedded Tomcat 11.0.27. The BOM also manages Jackson Databind 3.1.8, JUnit Jupiter 6.0.3 and AssertJ 3.27.7. [Boot system requirements](https://docs.spring.io/spring-boot/4.1/system-requirements.html) · [Managed versions](https://docs.spring.io/spring-boot/4.1/appendix/dependency-versions/coordinates.html)
 
 Install the full Temurin JDK for your platform and set `JAVA_HOME` to its installation directory. The Maven toolchain checks for the pinned Temurin build, and the compiler targets Java 21 with `--release 21`. With the pinned JDK in `JAVA_HOME`, Maven uses it directly without a separate toolchains file. The wrapper downloads and verifies Maven on the first run. A fresh build needs access to Maven Central. On POSIX, the first wrapper run needs `unzip` and either `sha256sum` or `shasum`. On Windows Command Prompt, use `mvnw.cmd` and `"%JAVA_HOME%\bin\java.exe"` in place of the POSIX commands.
 
@@ -46,15 +46,50 @@ The real-child tests cover startup, sampling, workload commands, shutdown, EOF a
 "$JAVA_HOME/bin/jfr" metadata --events 'jdk.GarbageCollection,jdk.GCPhasePause,jdk.GCHeapSummary'
 ```
 
-The worker's standalone JAR bundles its runtime dependencies. Maven Enforcer bans direct and transitive Spring dependencies in both modules.
+The worker's standalone JAR bundles its runtime dependencies. Maven Enforcer bans direct and transitive Spring dependencies in the worker and protocol modules.
 
-The root POM aggregates both modules and supplies their shared build and dependency management. The reactor builds the protocol before the worker because the worker declares this dependency.
+The root POM aggregates three modules. The worker and API each depend on the protocol. To build and test just the standalone modules, run `./mvnw -pl backend/worker -am verify`.
 
 ```text
 backend/worker ──depends on──▶ backend/protocol
+backend/api    ──depends on──▶ backend/protocol
 ```
 
 The protocol JAR provides the shared preset defaults, immutable messages, Jackson codec and bounded NDJSON framing. Run its tests with `./mvnw -pl backend/protocol -am test`. [Child IPC contract and examples](docs/CONTRACT.md#child-ipc)
+
+## Run the control API (phase 04)
+
+From the repository root with the pinned JDK in `JAVA_HOME`, package both runnable JARs and start the API.
+
+```sh
+./mvnw package
+"$JAVA_HOME/bin/java" -jar backend/api/target/runtimelab-api.jar
+```
+
+In another terminal, check liveness independently of the worker and poll the lab until `workerStatus` is `READY`. Repeat the lab request to see actual samples arrive about once per second.
+
+```sh
+curl -fsS http://127.0.0.1:8080/api/v1/health
+curl -fsS http://127.0.0.1:8080/api/v1/lab
+curl -fsS -H 'Content-Type: application/json' \
+  -d '{"payloadBytes":1024,"allocationRateMiBps":4,"durationSeconds":15,"retain":true}' \
+  http://127.0.0.1:8080/api/v1/experiments
+```
+
+Copy the returned `runId` into the stop URL. Stop only while the run is active. Release works after the run ends. Reset ends a run and replaces the child, including when a failed child has already exited.
+
+```sh
+run_id=PASTE_THE_RETURNED_RUN_ID
+curl -fsS -H 'Content-Type: application/json' -d '{}' \
+  "http://127.0.0.1:8080/api/v1/experiments/$run_id/stop"
+curl -fsS -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:8080/api/v1/memory/release
+curl -fsS -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:8080/api/v1/gc/request
+curl -fsS -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:8080/api/v1/worker/reset
+```
+
+Stop the API with Ctrl+C. Normal Spring shutdown closes the child. The default worker JAR path is relative to the repository root. From another working directory, pass `"--runtimelab.worker.jar=/absolute/path/to/runtimelab-worker.jar"` to Spring. This path is trusted launch configuration.
+
+The API listens on loopback. The later Vite server should proxy `/api/v1` on its own loopback origin and preserve the original Host. Phase 04 uses REST polling. The OpenAPI document also specifies the planned SSE route. Run `./mvnw verify` from the root to build the separate worker artifact before the API integration tests. [REST contract](docs/CONTRACT.md#rest-all-under-apiv1) · [OpenAPI](docs/openapi.yaml)
 
 ## Build guide
 
